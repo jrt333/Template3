@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
 import javax.annotation.Resource;
+import javax.annotation.PostConstruct;
 import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -25,8 +26,20 @@ public class GoogleOAuthController {
     @Value("${google.oauth2.redirect-uri}")
     private String googleRedirectUri;
 
-    @Value("${app.frontend-origin:http://localhost:8081}")
+    @Value("${app.frontend-origin:https://www.bag2bag.me}")
     private String frontendOrigin;
+
+    // 登录成功后默认要去的前端路由（按你的需要改）
+    @Value("${app.after-login-path:/home}")
+    private String defaultAfterLoginPath;
+
+    @PostConstruct
+    public void normalizeFrontendOrigin() {
+        this.frontendOrigin = normalizeOrigin(frontendOrigin);
+        if (this.frontendOrigin.isEmpty()) {
+            this.frontendOrigin = "http://localhost:8081";
+        }
+    }
 
     @GetMapping("/oauth2/callback")
     public void handleCallback(
@@ -37,38 +50,34 @@ public class GoogleOAuthController {
             HttpServletRequest request,
             HttpServletResponse response
     ) throws IOException {
-        String target = resolveTarget(state);
+
+        String target = resolveTarget(state); // 解析 state，得到诸如 /home /profile 之类的路径
 
         if (error != null) {
             redirectWithError(response, target, errorDescription != null ? errorDescription : error);
             return;
         }
-
         if (code == null || code.trim().isEmpty()) {
             redirectWithError(response, target, ErrorMsg.PARAM_ERROR.getMsg());
             return;
         }
 
-        /*String requestRedirectUri = googleRedirectUri;
-        if (request != null && request.getRequestURL() != null) {
-            requestRedirectUri = request.getRequestURL().toString();
-        }*/
-        String requestRedirectUri = googleRedirectUri;
-
         try {
-            //User user = googleOAuthService.authenticate(code, requestRedirectUri);
             User user = googleOAuthService.authenticate(code, googleRedirectUri);
+
             Cookie cookie = new Cookie("shUserId", String.valueOf(user.getId()));
             cookie.setPath("/");
             cookie.setHttpOnly(false);
+            cookie.setSecure(true); // 线上是 HTTPS，建议加上
             response.addCookie(cookie);
-            //response.sendRedirect(target);
-            response.sendRedirect(frontendOrigin + normalizePath(target));
+
+            // ✅ 成功后跳到 SPA 的 hash 路由
+            response.sendRedirect(frontendOrigin + toSpaHash(target));
         } catch (GoogleOAuthService.GoogleOAuthException ex) {
             if (ex.getErrorMsg() == ErrorMsg.INVALID_EMAIL_DOMAIN) {
                 clearLoginCookie(response);
-                response.setStatus(HttpServletResponse.SC_FOUND); // 302
-                response.setHeader("Location", "https://escortify.co.nz/");
+                response.setStatus(HttpServletResponse.SC_FOUND);
+                response.setHeader("Location", "https://www.bag2bag.me");
                 return;
             }
             redirectWithError(response, target, ex.getErrorMsg().getMsg());
@@ -77,46 +86,68 @@ public class GoogleOAuthController {
         }
     }
 
-    /*private String resolveTarget(String state) {
-        if (state != null && state.startsWith("/")) {
-            return state;
-        }
-        return "/index";
-    }*/
+    /** 把 state 解析成站内路径，防止 open redirect */
     private String resolveTarget(String state) {
-        if (state == null || state.isEmpty()) return "/index";
+        if (state == null || state.isEmpty()) return defaultAfterLoginPath;
+
         String decoded;
         try {
-            decoded = java.net.URLDecoder.decode(state, java.nio.charset.StandardCharsets.UTF_8.name());
+            decoded = java.net.URLDecoder.decode(state, StandardCharsets.UTF_8.name());
         } catch (Exception e) {
             decoded = state;
         }
-        if (!decoded.startsWith("/")) return "/index";      // 防 open redirect
-        return "/".equals(decoded) ? "/index" : decoded;    // 统一把根路径映射到 /index
+
+        // 如果传来完整 URL，只允许同源，且取其 path/hash
+        if (decoded.startsWith("http://") || decoded.startsWith("https://")) {
+            try {
+                java.net.URL url = new java.net.URL(decoded);
+                java.net.URL origin = new java.net.URL(frontendOrigin);
+                if (!url.getProtocol().equals(origin.getProtocol()) ||
+                        !url.getHost().equals(origin.getHost())) {
+                    return defaultAfterLoginPath;
+                }
+                decoded = (url.getRef() != null && !url.getRef().isEmpty())
+                        ? "/" + url.getRef().replaceFirst("^/+", "")
+                        : (url.getPath() != null && !url.getPath().isEmpty() ? url.getPath() : "/");
+            } catch (Exception ignore) {
+                return defaultAfterLoginPath;
+            }
+        }
+
+        if (!decoded.startsWith("/")) return defaultAfterLoginPath;
+        if ("/".equals(decoded) || "/index".equals(decoded)) return defaultAfterLoginPath;
+        return decoded;
     }
 
-    private String normalizePath(String path) {
-        return "/".equals(path) ? "/" : ("/index".equals(path) ? "/" : path);
+    /** 把站内路径转换为 SPA 的 hash 路由，比如 "/home" -> "/#/home" */
+    private String toSpaHash(String path) {
+        String p = (path == null || path.trim().isEmpty()) ? defaultAfterLoginPath : path.trim();
+        if ("/".equals(p) || "/index".equals(p)) p = defaultAfterLoginPath;
+        if (!p.startsWith("/")) p = "/" + p;
+        return "/#" + p.substring(1);
     }
 
     private void clearLoginCookie(HttpServletResponse response) {
         Cookie c = new Cookie("shUserId", "");
         c.setPath("/");
         c.setHttpOnly(true);
-        c.setMaxAge(0); // 立即失效
+        c.setSecure(true);
+        c.setMaxAge(0);
         response.addCookie(c);
     }
 
     private void redirectWithError(HttpServletResponse response, String target, String errorMessage) throws IOException {
-        String safeTarget = resolveTarget(target);
-        String message = errorMessage != null ? errorMessage : ErrorMsg.GOOGLE_AUTH_ERROR.getMsg();
-        String encoded = URLEncoder.encode(message, StandardCharsets.UTF_8.name());
-        String delimiter = safeTarget.contains("?") ? "&" : "?";
-        //response.sendRedirect(safeTarget + delimiter + "error=" + encoded);
-        response.sendRedirect(frontendOrigin + safeTarget + delimiter + "error=" + encoded);
+        String msg = (errorMessage != null ? errorMessage : ErrorMsg.GOOGLE_AUTH_ERROR.getMsg());
+        String encoded = URLEncoder.encode(msg, StandardCharsets.UTF_8.name());
+        String hash = toSpaHash(target);
+        String sep = hash.contains("?") ? "&" : "?";
+        response.sendRedirect(frontendOrigin + hash + sep + "error=" + encoded);
     }
-    /*private String normalizePath(String path) {
-        if ("/index".equals(path)) return "/";
-        return path;
-    }*/
+
+    private String normalizeOrigin(String origin) {
+        if (origin == null) return "";
+        String s = origin.trim();
+        while (s.endsWith("/") && s.length() > 1) s = s.substring(0, s.length() - 1);
+        return s;
+    }
 }

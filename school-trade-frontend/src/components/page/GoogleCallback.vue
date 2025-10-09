@@ -12,6 +12,8 @@
 <script>
 import { getGoogleRedirectUri, startGoogleOAuth } from '@/utils/googleAuth';
 
+const DEFAULT_POST_LOGIN_PATH = process.env.VUE_APP_POST_LOGIN_PATH || '/home';
+
 export default {
   name: 'GoogleOAuthCallback',
   data () {
@@ -93,7 +95,9 @@ export default {
   },
   methods: {
     retry () {
-      startGoogleOAuth(this.$route.query && this.$route.query.state ? this.$route.query.state : '/index');
+      const fallback = this.getDefaultTarget();
+      const state = this.$route.query && this.$route.query.state ? this.$route.query.state : fallback;
+      startGoogleOAuth(state);
     },
     shouldRedirectToEscortify (message) {
       if (!message || typeof window === 'undefined') return false;
@@ -105,10 +109,14 @@ export default {
       if (typeof window === 'undefined' || !window.location) return;
       window.location.replace('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ&start_radio=1');
     },
+    getDefaultTarget () {
+      return DEFAULT_POST_LOGIN_PATH;
+    },
 
     normalizeState (state) {
+      const fallback = this.getDefaultTarget();
       if (!state || typeof state !== 'string') {
-        return '/index';
+        return fallback;
       }
       let decoded = state;
       try {
@@ -116,13 +124,36 @@ export default {
       } catch (e) {
         decoded = state;
       }
-      if (!decoded || decoded === '/') {
-        return '/index';
+      if (!decoded) {
+        return fallback;
       }
-      return decoded.startsWith('/') ? decoded : `/${decoded}`;
+
+      if (/^https?:\/\//i.test(decoded)) {
+        try {
+          const url = new URL(decoded);
+          if (typeof window !== 'undefined' && window.location && url.origin === window.location.origin) {
+            decoded = url.hash ? url.hash.replace(/^#/, '') : url.pathname;
+          } else {
+            return fallback;
+          }
+        } catch (err) {
+          return fallback;
+        }
+      }
+      const trimmed = decoded.trim();
+      if (!trimmed || trimmed === '#') {
+        return fallback;
+      }
+
+      if (trimmed === '/') {
+        return fallback;
+      }
+
+      return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
     },
     redirectToTarget (target) {
-      const path = target && typeof target === 'string' ? target : '/index';
+      const fallback = this.getDefaultTarget();
+      const path = target && typeof target === 'string' ? target : fallback;
       if (this.$router && typeof this.$router.replace === 'function') {
         this.$router.replace(path).catch(() => {
           this.forceWindowRedirect(path);
@@ -135,9 +166,13 @@ export default {
       if (typeof window === 'undefined') {
         return;
       }
-      const finalPath = path === '/index' ? '/' : path;
+      const fallback = this.getDefaultTarget();
+      const candidate = path && typeof path === 'string' ? path : fallback;
+      const trimmed = candidate.trim();
+      const normalized = trimmed ? (trimmed.startsWith('/') ? trimmed : `/${trimmed}`) : fallback;
       const origin = window.location && window.location.origin ? window.location.origin : '';
-      window.location.replace(`${origin}${finalPath === '/' ? '' : finalPath}`);
+      const hashTarget = normalized === '/' ? fallback : normalized;
+      window.location.replace(`${origin}/#${hashTarget.replace(/^#/, '')}`);
     }
   }
 };

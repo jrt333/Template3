@@ -1,7 +1,26 @@
 // src/utils/websocket.js  （Vue CLI 可用）
 let socket = null;
 
-const BASE_WS = 'ws://localhost:3001/webSocketServer';
+function resolveWsBaseUrl() {
+    const envValue = process.env.VUE_APP_WS_BASE_URL;
+    if (envValue && typeof envValue === 'string') {
+        return envValue;
+    }
+
+    if (typeof window !== 'undefined' && window.location) {
+        const { hostname, host, protocol } = window.location;
+        const scheme = protocol === 'https:' ? 'wss' : 'ws';
+        const isLocalhost = /^(localhost|127\.0\.0\.1)$/i.test(hostname);
+        if (isLocalhost) {
+            return `${scheme}://localhost:3001/webSocketServer`;
+        }
+        return `${scheme}://${host}/webSocketServer`;
+    }
+
+    return 'ws://localhost:3001/webSocketServer';
+}
+
+const BASE_WS = resolveWsBaseUrl().replace(/\/+$/, '');
 
 function join(a, b) {
     return String(a).replace(/\/+$/, '') + '/' + String(b).replace(/^\/+/, '');

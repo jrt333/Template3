@@ -407,7 +407,9 @@ import TradeDialog from '../common/TradeDialog.vue'
 import { createChatStore, listConversations, resetUnread, recordOutgoing } from '@/stores/chatStoreLite'
 import { sendChat, sendPayload } from '@/utils/websocket'
 import { ensureGlobalChat, subscribeChat, setActivePeer } from '@/utils/chatBus'
-import request from "@/utils/request"
+import request, { API_BASE_URL } from "@/utils/request"
+
+const API_BASE = API_BASE_URL.replace(/\/+$/, '')
 
 export default {
   name: 'PrivateChat',
@@ -713,8 +715,7 @@ export default {
 
 
     async rateUser(userId, score) {
-      const base = 'http://localhost:8080'
-      const url = `${base}/user/${encodeURIComponent(userId)}/rating?score=${encodeURIComponent(score)}`
+        const url = `${API_BASE}/user/${encodeURIComponent(userId)}/rating?score=${encodeURIComponent(score)}`
       const res = await fetch(url, { method: 'POST', credentials: 'include' })
       let text = ''
       try { text = await res.text() } catch (_) {}

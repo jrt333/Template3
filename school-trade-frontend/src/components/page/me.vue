@@ -17,7 +17,7 @@
               <div class="avatar-section">
                 <el-upload
                     v-if="isSelf"
-                    action="http://localhost:8080/file/"
+                    :action="uploadAction"
                     :on-success="fileHandleSuccess"
                     :file-list="imgFileList"
                     accept="image/*"
@@ -304,6 +304,7 @@
 import AppHead from '../common/AppHeader.vue';
 import AppBody from '../common/AppPageBody.vue'
 import AppFoot from '../common/AppFoot.vue'
+import { API_BASE_URL } from '@/utils/request';
 
 export default {
   name: "me",
@@ -351,6 +352,9 @@ export default {
     isSelf () {
       if (!this.targetUserId || !this.myId) return true
       return String(this.targetUserId) === String(this.myId)
+    },
+      uploadAction () {
+          return `${API_BASE_URL.replace(/\/+$/, '')}/file`
     }
   },
 

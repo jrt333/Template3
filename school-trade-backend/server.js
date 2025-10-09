@@ -4,14 +4,21 @@ const { WebSocketServer } = require('ws');
 const { createProxyMiddleware } = require('http-proxy-middleware');
 
 const app = express();
-const PORT = 3001;
+//const PORT = 3001;
+const PORT = Number(process.env.PORT || process.env.WS_PORT || 3001);
+const uploadProxyPath = process.env.UPLOAD_PROXY_PATH || '/uploads';
+const uploadProxyTarget = process.env.UPLOAD_PROXY_TARGET || process.env.SPRING_BOOT_BASE_URL || 'http://127.0.0.1:8080';
+const wsBasePath = (process.env.WS_BASE_PATH || '/webSocketServer').replace(/\/+$/, '');
+const wsLogOrigin = process.env.WS_PUBLIC_ORIGIN || `ws://localhost:${PORT}`;
 
-// 反向代理到 Spring Boot 8080，讓 http://localhost:3001/uploads/** 能取到圖片
+// 反向代理到 Spring Boot，讓 http(s)://<host>/uploads/** 能取得圖片
+
 app.use(
-    '/uploads',
+    uploadProxyPath,
     createProxyMiddleware({
-        target: 'http://localhost:8080',
+        target: uploadProxyTarget,
         changeOrigin: true,
+        ws: false
     })
 );
 
@@ -20,17 +27,18 @@ const server = app.listen(PORT, () => {
 });
 
 const wss = new WebSocketServer({ server });
-console.log('WS server on ws://localhost:3001 (path /webSocketServer/<userId> or /<userId>)');
+console.log(`WS server on ${wsLogOrigin}${wsBasePath}/<userId> (and legacy /<userId>)`);
 
 const clients = new Map();
 const inbox = new Map();
 
 function parseUserIdFromUrl(url) {
     try {
-        const path = new URL(url, 'ws://localhost').pathname;
+        const base = process.env.WS_URL_BASE || 'ws://localhost';
+        const path = new URL(url, base).pathname;
         const seg = path.split('/').filter(Boolean);
         if (!seg.length) return '';
-        if (seg[0] === 'webSocketServer') return seg[1] || '';
+        if (seg[0] === wsBasePath.replace(/^\//, '')) return seg[1] || '';
         return seg[0];
     } catch { return ''; }
 }

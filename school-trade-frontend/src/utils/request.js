@@ -1,10 +1,34 @@
 import axios from 'axios';
 
+
+function resolveApiBaseUrl() {
+    const envValue = process.env.VUE_APP_API_BASE_URL;
+    if (envValue && typeof envValue === 'string') {
+        return envValue;
+    }
+
+    if (typeof window !== 'undefined' && window.location) {
+        const { hostname, origin } = window.location;
+        const isLocalhost = /^(localhost|127\.0\.0\.1)$/i.test(hostname);
+        if (isLocalhost) {
+            return 'http://localhost:8080';
+        }
+        return `${origin}/api`;
+    }
+
+    return 'http://localhost:8080';
+}
+
+const rawBaseUrl = resolveApiBaseUrl();
+const normalizedBaseUrl = rawBaseUrl.replace(/\/+$/, '');
+
 const service = axios.create({
     timeout: 20000,
-    baseURL: 'http://localhost:8080',
+    baseURL: normalizedBaseUrl,
     withCredentials: true
 });
+
+export const API_BASE_URL = normalizedBaseUrl;
 
 /** ---------- helpers ---------- */
 function computeUpiLike(obj) {
